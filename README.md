@@ -109,9 +109,10 @@ Form to add a new student.
 
 **Update Student**
 Form pre-filled with student details.
-- <img width="1905" height="897" alt="image" src="https://github.com/user-attachments/assets/04febf01-879f-431f-ab07-abcfb993acf1" />
+<img width="1896" height="460" alt="image" src="https://github.com/user-attachments/assets/96ed3b77-b67b-4ae6-9662-17a60df03c64" />
 
 
+<img width="1477" height="657" alt="image" src="https://github.com/user-attachments/assets/0649ebe7-eb96-47ff-abea-15f6723234f8" />
 
 ---
 
