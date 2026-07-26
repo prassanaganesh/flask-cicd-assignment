@@ -35,21 +35,30 @@ pipeline {
         }
 
         stage('Build - Install Dependencies') {
-            steps {
-                sh '''
-                    set -eux
+	    steps {
+	        sh '''
+	            set -eux
 
-                    ${PYTHON_BIN} --version
-                    ${PYTHON_BIN} -m venv ${VENV_DIR}
+	            ${PYTHON_BIN} --version
+	            ${PYTHON_BIN} -m pip --version
 
-                    ${VENV_DIR}/bin/python -m pip install --upgrade pip
-                    ${VENV_DIR}/bin/pip install -r requirements.txt
+	            rm -rf ${VENV_DIR}
 
-                    ${VENV_DIR}/bin/pip list
-                '''
-            }
-        }
+	            ${PYTHON_BIN} -m pip install \
+	                --user \
+	                --break-system-packages \
+	                virtualenv
 
+	            ${PYTHON_BIN} -m virtualenv ${VENV_DIR}
+
+	            ${VENV_DIR}/bin/python -m pip install --upgrade pip
+	            ${VENV_DIR}/bin/python -m pip install -r requirements.txt
+
+	            ${VENV_DIR}/bin/python -m pip list
+	        '''
+	    }
+	}
+	
         stage('Code Validation') {
             steps {
                 sh '''
