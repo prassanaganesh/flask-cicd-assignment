@@ -191,3 +191,13 @@ docker ps
 <img width="1907" height="977" alt="image" src="https://github.com/user-attachments/assets/1c0b537e-ba46-49e2-99e1-0eb9ec9c9c58" />
 
 
+
+<img width="1872" height="970" alt="image" src="https://github.com/user-attachments/assets/31446a94-0b83-4998-9751-9081917910f0" />
+
+
+<img width="1217" height="246" alt="image" src="https://github.com/user-attachments/assets/6a896100-e5dd-4229-90df-af26278997d0" />
+
+
+
+
+<img width="1887" height="885" alt="image" src="https://github.com/user-attachments/assets/5cf6385e-9ce4-4609-91a0-d318cec2a501" />
