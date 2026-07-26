@@ -6,7 +6,7 @@ ENVIRONMENT="${1:-staging}"
 
 case "$ENVIRONMENT" in
   staging)
-    DEPLOY_DIR="/opt/flask-app/staging"
+    DEPLOY_DIR="/home/ubuntu/flask-app/${ENVIRONMENT}"
     APP_PORT="5000"
     PROJECT_NAME="flask-staging"
     ;;
