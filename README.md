@@ -116,20 +116,78 @@ Form pre-filled with student details.
 
 ---
 
-## Notes
+###Step 5.5: Install Docker on EC2
 
-* Make sure MongoDB is running and accessible via the URI in `.env`
-* Delete action includes a confirmation page to prevent accidental deletion
-* Uses `ObjectId` from `bson` to work with MongoDB document IDs
-* If you use MongoDB Atlas on macOS, install dependencies again (`pip install -r requirements.txt`). This project now uses `certifi` CA bundle explicitly to avoid common TLS certificate verification failures with `pymongo`.
+**Run on EC2:
+```bash
+sudo apt update
+sudo apt install -y ca-certificates curl git
+```
+<img width="1485" height="622" alt="image" src="https://github.com/user-attachments/assets/b01b1fc0-3638-4971-93bd-b8afebca2799" />
 
----
+**Install Docker from Ubuntu packages:
 
-## License
+sudo apt install -y docker.io docker-compose-v2
 
-MIT License
+Enable Docker:
+```bash
+sudo systemctl enable docker
+sudo systemctl start docker
+```
 
----
 
+Add Ubuntu user to Docker group:
+```bash
+sudo usermod -aG docker ubuntu
+```
+Exit:
+
+exit
+
+Reconnect:
+```bash
+ssh -i ~/.ssh/flask-cicd-key.pem ubuntu@YOUR_EC2_PUBLIC_IP
+```
+Verify:
+```bash
+docker --version
+docker compose version
+docker ps
+```
+### Step 5.5: Install Docker on EC2
+
+**Run on EC2:**
+```bash
+sudo apt update
+sudo apt install -y ca-certificates curl git
+```
+**Install Docker from Ubuntu packages:**
+```bash
+sudo apt install -y docker.io docker-compose-v2
+```
+**Enable Docker:**
+```bash
+sudo systemctl enable docker
+sudo systemctl start docker
+```
+Add Ubuntu user to Docker group:
+```bash
+sudo usermod -aG docker ubuntu
+```
+Exit:
+```bash
+exit
+```
+Reconnect:
+```bash
+ssh -i ~/.ssh/flask-cicd-key.pem ubuntu@YOUR_EC2_PUBLIC_IP
+```
+Verify:
+```bash
+docker --version
+docker compose version
+docker ps
+```
+<img width="1907" height="977" alt="image" src="https://github.com/user-attachments/assets/1c0b537e-ba46-49e2-99e1-0eb9ec9c9c58" />
 
 
