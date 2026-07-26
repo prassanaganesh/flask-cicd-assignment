@@ -22,6 +22,15 @@ env:
   PYTHON_VERSION: "3.12"
 
 jobs:
+  # =========================================================
+  # BUILD AND TEST
+  # Runs for:
+  # - main branch
+  # - staging branch
+  # - pull requests
+  # - version tags
+  # - manual workflow runs
+  # =========================================================
   build-and-test:
     name: Build and Test
     runs-on: ubuntu-latest
@@ -50,12 +59,15 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
+          cache-dependency-path: requirements.txt
 
       - name: Upgrade pip
         run: python -m pip install --upgrade pip
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: |
+          pip install -r requirements.txt
+          pip install pytest bandit
 
       - name: Validate Python files
         run: |
@@ -77,6 +89,7 @@ jobs:
           name: pytest-report-${{ github.run_number }}
           path: test-results.xml
           if-no-files-found: warn
+          retention-days: 7
 
       - name: Build Docker image
         run: |
@@ -86,17 +99,33 @@ jobs:
 
       - name: Save deployment package
         run: |
+          set -e
+
           mkdir -p deployment-package
 
-          cp -r \
-            app.py \
-            requirements.txt \
-            templates \
-            Dockerfile \
-            .dockerignore \
-            docker-compose.yml \
-            deploy \
-            deployment-package/
+          cp app.py deployment-package/
+          cp requirements.txt deployment-package/
+          cp Dockerfile deployment-package/
+
+          if [ -d "templates" ]; then
+            cp -r templates deployment-package/
+          fi
+
+          if [ -d "static" ]; then
+            cp -r static deployment-package/
+          fi
+
+          if [ -d "deploy" ]; then
+            cp -r deploy deployment-package/
+          fi
+
+          if [ -f ".dockerignore" ]; then
+            cp .dockerignore deployment-package/
+          fi
+
+          if [ -f "docker-compose.yml" ]; then
+            cp docker-compose.yml deployment-package/
+          fi
 
           tar -czf flask-deployment-${{ github.sha }}.tar.gz \
             -C deployment-package .
@@ -106,8 +135,13 @@ jobs:
         with:
           name: flask-deployment-${{ github.sha }}
           path: flask-deployment-${{ github.sha }}.tar.gz
+          if-no-files-found: error
           retention-days: 7
 
+  # =========================================================
+  # STAGING DEPLOYMENT
+  # Runs only for a push to the staging branch
+  # =========================================================
   deploy-staging:
     name: Deploy to Staging
     needs: build-and-test
@@ -115,11 +149,34 @@ jobs:
 
     if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
 
-    environment:
-      name: staging
-      url: http://${{ secrets.EC2_HOST }}:5000
+    environment: staging
 
     steps:
+      - name: Validate staging deployment secrets
+        env:
+          EC2_SSH_PRIVATE_KEY: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          set -e
+
+          if [ -z "$EC2_SSH_PRIVATE_KEY" ]; then
+            echo "EC2_SSH_PRIVATE_KEY secret is missing."
+            exit 1
+          fi
+
+          if [ -z "$EC2_HOST" ]; then
+            echo "EC2_HOST secret is missing."
+            exit 1
+          fi
+
+          if [ -z "$EC2_USER" ]; then
+            echo "EC2_USER secret is missing."
+            exit 1
+          fi
+
+          echo "Required staging deployment secrets are configured."
+
       - name: Download deployment package
         uses: actions/download-artifact@v4
         with:
@@ -129,8 +186,9 @@ jobs:
         env:
           EC2_SSH_PRIVATE_KEY: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
           EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_USER: ${{ secrets.EC2_USER }}
         run: |
+          set -e
+
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
 
@@ -138,12 +196,15 @@ jobs:
           chmod 600 ~/.ssh/flask-cicd-key.pem
 
           ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
 
       - name: Copy package to staging server
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
         run: |
+          set -e
+
           scp -i ~/.ssh/flask-cicd-key.pem \
             flask-deployment-${{ github.sha }}.tar.gz \
             "${EC2_USER}@${EC2_HOST}:/tmp/"
@@ -153,23 +214,28 @@ jobs:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
         run: |
+          set -e
+
           ssh -i ~/.ssh/flask-cicd-key.pem \
             "${EC2_USER}@${EC2_HOST}" << EOF
               set -e
 
-              mkdir -p /opt/flask-app/staging
-              rm -rf /opt/flask-app/staging/*
+              sudo mkdir -p /opt/flask-app/staging
+              sudo rm -rf /opt/flask-app/staging/*
 
-              tar -xzf \
+              sudo tar -xzf \
                 /tmp/flask-deployment-${{ github.sha }}.tar.gz \
                 -C /opt/flask-app/staging
 
-              chmod +x /opt/flask-app/staging/deploy/deploy.sh
+              sudo chmod +x \
+                /opt/flask-app/staging/deploy/deploy.sh
 
               cd /opt/flask-app/staging
-              ./deploy/deploy.sh staging
 
-              rm -f /tmp/flask-deployment-${{ github.sha }}.tar.gz
+              sudo ./deploy/deploy.sh staging
+
+              rm -f \
+                /tmp/flask-deployment-${{ github.sha }}.tar.gz
           EOF
 
       - name: Verify staging deployment
@@ -179,8 +245,13 @@ jobs:
           curl --fail \
             --retry 10 \
             --retry-delay 5 \
+            --retry-connrefused \
             "http://${EC2_HOST}:5000/"
 
+  # =========================================================
+  # PRODUCTION DEPLOYMENT
+  # Runs only when a version tag such as v1.0.0 is pushed
+  # =========================================================
   deploy-production:
     name: Deploy to Production
     needs: build-and-test
@@ -188,11 +259,34 @@ jobs:
 
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
 
-    environment:
-      name: production
-      url: http://${{ secrets.EC2_HOST }}:5001
+    environment: production
 
     steps:
+      - name: Validate production deployment secrets
+        env:
+          EC2_SSH_PRIVATE_KEY: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          set -e
+
+          if [ -z "$EC2_SSH_PRIVATE_KEY" ]; then
+            echo "EC2_SSH_PRIVATE_KEY secret is missing."
+            exit 1
+          fi
+
+          if [ -z "$EC2_HOST" ]; then
+            echo "EC2_HOST secret is missing."
+            exit 1
+          fi
+
+          if [ -z "$EC2_USER" ]; then
+            echo "EC2_USER secret is missing."
+            exit 1
+          fi
+
+          echo "Required production deployment secrets are configured."
+
       - name: Download deployment package
         uses: actions/download-artifact@v4
         with:
@@ -203,6 +297,8 @@ jobs:
           EC2_SSH_PRIVATE_KEY: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
           EC2_HOST: ${{ secrets.EC2_HOST }}
         run: |
+          set -e
+
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
 
@@ -210,12 +306,15 @@ jobs:
           chmod 600 ~/.ssh/flask-cicd-key.pem
 
           ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
 
       - name: Copy package to production server
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
         run: |
+          set -e
+
           scp -i ~/.ssh/flask-cicd-key.pem \
             flask-deployment-${{ github.sha }}.tar.gz \
             "${EC2_USER}@${EC2_HOST}:/tmp/"
@@ -225,23 +324,28 @@ jobs:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
         run: |
+          set -e
+
           ssh -i ~/.ssh/flask-cicd-key.pem \
             "${EC2_USER}@${EC2_HOST}" << EOF
               set -e
 
-              mkdir -p /opt/flask-app/production
-              rm -rf /opt/flask-app/production/*
+              sudo mkdir -p /opt/flask-app/production
+              sudo rm -rf /opt/flask-app/production/*
 
-              tar -xzf \
+              sudo tar -xzf \
                 /tmp/flask-deployment-${{ github.sha }}.tar.gz \
                 -C /opt/flask-app/production
 
-              chmod +x /opt/flask-app/production/deploy/deploy.sh
+              sudo chmod +x \
+                /opt/flask-app/production/deploy/deploy.sh
 
               cd /opt/flask-app/production
-              ./deploy/deploy.sh production
 
-              rm -f /tmp/flask-deployment-${{ github.sha }}.tar.gz
+              sudo ./deploy/deploy.sh production
+
+              rm -f \
+                /tmp/flask-deployment-${{ github.sha }}.tar.gz
           EOF
 
       - name: Verify production deployment
@@ -251,4 +355,5 @@ jobs:
           curl --fail \
             --retry 10 \
             --retry-delay 5 \
+            --retry-connrefused \
             "http://${EC2_HOST}:5001/"
