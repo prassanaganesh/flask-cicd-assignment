@@ -1,0 +1,38 @@
+services:
+  mongodb:
+    image: mongo:7
+    container_name: flask-mongodb
+    restart: unless-stopped
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - flask-network
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  flask-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: flask-student-app
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      MONGO_URI: mongodb://mongodb:27017/studentdb
+      SECRET_KEY: ${SECRET_KEY:-change-this-assignment-secret}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - flask-network
+
+volumes:
+  mongodb_data:
+
+networks:
+  flask-network:
+    driver: bridge

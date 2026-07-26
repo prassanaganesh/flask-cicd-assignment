@@ -21,7 +21,7 @@ def client():
 
     # Teardown: drop DB after test
     with app.app_context():
-        mongo.cx.drop_database("test_student_db")
+        mongo.cx["test_student_db"]["students"].delete_many({})
 
 
 def test_home_page(client):
