@@ -14,7 +14,7 @@ pipeline {
 
         EC2_USER = 'ubuntu'
         EC2_HOST = '100.55.67.29'
-        DEPLOY_DIR = '/opt/flask-app/staging'
+        DEPLOY_DIR = '/home/ubuntu/flask-app/staging'
 
         TEST_MONGO_URI = 'mongodb://localhost:27017/studentdb'
         TEST_SECRET_KEY = 'jenkins-test-secret'
