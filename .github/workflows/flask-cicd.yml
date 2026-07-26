@@ -1,0 +1,254 @@
+name: Flask Application CI-CD
+
+on:
+  push:
+    branches:
+      - main
+      - staging
+    tags:
+      - "v*.*.*"
+
+  pull_request:
+    branches:
+      - main
+      - staging
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  build-and-test:
+    name: Build and Test
+    runs-on: ubuntu-latest
+
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      MONGO_URI: mongodb://localhost:27017/studentdb_test
+      SECRET_KEY: github-actions-test-secret
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Configure Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Upgrade pip
+        run: python -m pip install --upgrade pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Validate Python files
+        run: |
+          python -m py_compile app.py
+          python -m py_compile test_app.py
+
+      - name: Run security scan
+        run: bandit -r app.py -ll
+        continue-on-error: true
+
+      - name: Run unit tests
+        run: |
+          pytest -v --junitxml=test-results.xml
+
+      - name: Upload pytest report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-report-${{ github.run_number }}
+          path: test-results.xml
+          if-no-files-found: warn
+
+      - name: Build Docker image
+        run: |
+          docker build \
+            --tag flask-student-app:${{ github.sha }} \
+            .
+
+      - name: Save deployment package
+        run: |
+          mkdir -p deployment-package
+
+          cp -r \
+            app.py \
+            requirements.txt \
+            templates \
+            Dockerfile \
+            .dockerignore \
+            docker-compose.yml \
+            deploy \
+            deployment-package/
+
+          tar -czf flask-deployment-${{ github.sha }}.tar.gz \
+            -C deployment-package .
+
+      - name: Upload deployment artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: flask-deployment-${{ github.sha }}
+          path: flask-deployment-${{ github.sha }}.tar.gz
+          retention-days: 7
+
+  deploy-staging:
+    name: Deploy to Staging
+    needs: build-and-test
+    runs-on: ubuntu-latest
+
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+
+    environment:
+      name: staging
+      url: http://${{ secrets.EC2_HOST }}:5000
+
+    steps:
+      - name: Download deployment package
+        uses: actions/download-artifact@v4
+        with:
+          name: flask-deployment-${{ github.sha }}
+
+      - name: Configure SSH
+        env:
+          EC2_SSH_PRIVATE_KEY: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$EC2_SSH_PRIVATE_KEY" > ~/.ssh/flask-cicd-key.pem
+          chmod 600 ~/.ssh/flask-cicd-key.pem
+
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+
+      - name: Copy package to staging server
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          scp -i ~/.ssh/flask-cicd-key.pem \
+            flask-deployment-${{ github.sha }}.tar.gz \
+            "${EC2_USER}@${EC2_HOST}:/tmp/"
+
+      - name: Deploy staging application
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          ssh -i ~/.ssh/flask-cicd-key.pem \
+            "${EC2_USER}@${EC2_HOST}" << EOF
+              set -e
+
+              mkdir -p /opt/flask-app/staging
+              rm -rf /opt/flask-app/staging/*
+
+              tar -xzf \
+                /tmp/flask-deployment-${{ github.sha }}.tar.gz \
+                -C /opt/flask-app/staging
+
+              chmod +x /opt/flask-app/staging/deploy/deploy.sh
+
+              cd /opt/flask-app/staging
+              ./deploy/deploy.sh staging
+
+              rm -f /tmp/flask-deployment-${{ github.sha }}.tar.gz
+          EOF
+
+      - name: Verify staging deployment
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          curl --fail \
+            --retry 10 \
+            --retry-delay 5 \
+            "http://${EC2_HOST}:5000/"
+
+  deploy-production:
+    name: Deploy to Production
+    needs: build-and-test
+    runs-on: ubuntu-latest
+
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+
+    environment:
+      name: production
+      url: http://${{ secrets.EC2_HOST }}:5001
+
+    steps:
+      - name: Download deployment package
+        uses: actions/download-artifact@v4
+        with:
+          name: flask-deployment-${{ github.sha }}
+
+      - name: Configure SSH
+        env:
+          EC2_SSH_PRIVATE_KEY: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$EC2_SSH_PRIVATE_KEY" > ~/.ssh/flask-cicd-key.pem
+          chmod 600 ~/.ssh/flask-cicd-key.pem
+
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+
+      - name: Copy package to production server
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          scp -i ~/.ssh/flask-cicd-key.pem \
+            flask-deployment-${{ github.sha }}.tar.gz \
+            "${EC2_USER}@${EC2_HOST}:/tmp/"
+
+      - name: Deploy production application
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          ssh -i ~/.ssh/flask-cicd-key.pem \
+            "${EC2_USER}@${EC2_HOST}" << EOF
+              set -e
+
+              mkdir -p /opt/flask-app/production
+              rm -rf /opt/flask-app/production/*
+
+              tar -xzf \
+                /tmp/flask-deployment-${{ github.sha }}.tar.gz \
+                -C /opt/flask-app/production
+
+              chmod +x /opt/flask-app/production/deploy/deploy.sh
+
+              cd /opt/flask-app/production
+              ./deploy/deploy.sh production
+
+              rm -f /tmp/flask-deployment-${{ github.sha }}.tar.gz
+          EOF
+
+      - name: Verify production deployment
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          curl --fail \
+            --retry 10 \
+            --retry-delay 5 \
+            "http://${EC2_HOST}:5001/"
