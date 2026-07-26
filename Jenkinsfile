@@ -21,12 +21,13 @@ pipeline {
     }
 
     stages {
-
         stage('Checkout') {
             steps {
                 checkout scm
 
                 sh '''
+                    set -eux
+
                     echo "Repository checkout completed"
                     git log -1 --oneline
                     ls -la
@@ -35,30 +36,30 @@ pipeline {
         }
 
         stage('Build - Install Dependencies') {
-	    steps {
-	        sh '''
-	            set -eux
+            steps {
+                sh '''
+                    set -eux
 
-	            ${PYTHON_BIN} --version
-	            ${PYTHON_BIN} -m pip --version
+                    ${PYTHON_BIN} --version
+                    ${PYTHON_BIN} -m pip --version
 
-	            rm -rf ${VENV_DIR}
+                    rm -rf ${VENV_DIR}
 
-	            ${PYTHON_BIN} -m pip install \
-	                --user \
-	                --break-system-packages \
-	                virtualenv
+                    ${PYTHON_BIN} -m pip install \
+                        --user \
+                        --break-system-packages \
+                        virtualenv
 
-	            ${PYTHON_BIN} -m virtualenv ${VENV_DIR}
+                    ${PYTHON_BIN} -m virtualenv ${VENV_DIR}
 
-	            ${VENV_DIR}/bin/python -m pip install --upgrade pip
-	            ${VENV_DIR}/bin/python -m pip install -r requirements.txt
+                    ${VENV_DIR}/bin/python -m pip install --upgrade pip
+                    ${VENV_DIR}/bin/python -m pip install -r requirements.txt
 
-	            ${VENV_DIR}/bin/python -m pip list
-	        '''
-	    }
-	}
-	
+                    ${VENV_DIR}/bin/python -m pip list
+                '''
+            }
+        }
+
         stage('Code Validation') {
             steps {
                 sh '''
@@ -66,7 +67,6 @@ pipeline {
 
                     ${VENV_DIR}/bin/python -m py_compile app.py
                     ${VENV_DIR}/bin/python -m py_compile test_app.py
-
                     ${VENV_DIR}/bin/bandit -r app.py -ll || true
                 '''
             }
@@ -81,9 +81,41 @@ pipeline {
                     sh '''
                         set -eux
 
+                        echo "Checking Docker availability"
+                        docker --version
+                        docker info >/dev/null
+
+                        docker rm -f flask-test-mongodb 2>/dev/null || true
+
+                        docker run -d \
+                            --name flask-test-mongodb \
+                            -p 27017:27017 \
+                            mongo:6
+
+                        for i in $(seq 1 30); do
+                            if docker exec flask-test-mongodb \
+                                mongosh \
+                                --quiet \
+                                --eval "db.adminCommand('ping')" \
+                                >/dev/null 2>&1; then
+
+                                echo "MongoDB is ready"
+                                break
+                            fi
+
+                            if [ "$i" -eq 30 ]; then
+                                echo "MongoDB did not become ready"
+                                docker logs flask-test-mongodb || true
+                                exit 1
+                            fi
+
+                            echo "Waiting for MongoDB... attempt ${i}/30"
+                            sleep 2
+                        done
+
                         ${VENV_DIR}/bin/pytest \
-                          -v \
-                          --junitxml=test-results.xml
+                            -v \
+                            --junitxml=test-results.xml
                     '''
                 }
             }
@@ -92,6 +124,12 @@ pipeline {
                 always {
                     junit allowEmptyResults: true,
                           testResults: 'test-results.xml'
+
+                    sh '''
+                        echo "Cleaning up temporary MongoDB container"
+                        docker logs flask-test-mongodb 2>/dev/null || true
+                        docker rm -f flask-test-mongodb 2>/dev/null || true
+                    '''
                 }
             }
         }
@@ -186,69 +224,18 @@ pipeline {
     }
 
     post {
-
         success {
             echo "SUCCESS: ${env.JOB_NAME} #${env.BUILD_NUMBER}"
             echo "Staging URL: http://${env.EC2_HOST}:5000"
             echo "Build URL: ${env.BUILD_URL}"
-
-            script {
-                try {
-                    emailext(
-                        to: 'prassana.ganesh@gmail.com',
-                        subject: "SUCCESS: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
-                        body: """
-Jenkins pipeline completed successfully.
-
-Job: ${env.JOB_NAME}
-Build: ${env.BUILD_NUMBER}
-Status: ${currentBuild.currentResult}
-Branch: ${env.BRANCH_NAME ?: 'main'}
-Staging URL: http://${env.EC2_HOST}:5000
-Build URL: ${env.BUILD_URL}
-"""
-                    )
-
-                    echo 'Success email notification sent.'
-                } catch (Exception e) {
-                    echo 'Email notification could not be sent.'
-                    echo "Reason: ${e.getMessage()}"
-                    echo 'SMTP or Email Extension configuration requires Jenkins administrator access.'
-                    echo 'The pipeline will continue without email notification.'
-                }
-            }
+            echo "Email notification skipped because SMTP requires Jenkins administrator configuration."
         }
 
         failure {
             echo "FAILED: ${env.JOB_NAME} #${env.BUILD_NUMBER}"
             echo "Build URL: ${env.BUILD_URL}"
-
-            script {
-                try {
-                    emailext(
-                        to: 'prassana.ganesh@gmail.com',
-                        subject: "FAILED: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
-                        body: """
-Jenkins pipeline failed.
-
-Job: ${env.JOB_NAME}
-Build: ${env.BUILD_NUMBER}
-Status: ${currentBuild.currentResult}
-Branch: ${env.BRANCH_NAME ?: 'main'}
-Build URL: ${env.BUILD_URL}
-
-Open the Jenkins build console to review the error.
-"""
-                    )
-
-                    echo 'Failure email notification sent.'
-                } catch (Exception e) {
-                    echo 'Email notification could not be sent.'
-                    echo "Reason: ${e.getMessage()}"
-                    echo 'SMTP or Email Extension configuration requires Jenkins administrator access.'
-                    echo 'The original pipeline failure is recorded in the console output.'
-                }
-            }
+            echo "Review the Jenkins console output for the error."
+            echo "Email notification skipped because SMTP requires Jenkins administrator configuration."
         }
 
         unstable {
