@@ -1,79 +1,39 @@
-#!/usr/bin/env bash
+#!/bin/bash
 
 set -euo pipefail
 
-ENVIRONMENT="${1:-staging}"
+ENVIRONMENT="${1:-}"
 
-case "$ENVIRONMENT" in
-  staging)
-    DEPLOY_DIR="/home/ubuntu/flask-app/${ENVIRONMENT}"
-    APP_PORT="5000"
-    PROJECT_NAME="flask-staging"
-    ;;
-
-  production)
-    DEPLOY_DIR="/opt/flask-app/production"
-    APP_PORT="5001"
-    PROJECT_NAME="flask-production"
-    ;;
-
-  *)
-    echo "Usage: $0 [staging|production]"
+if [ "$ENVIRONMENT" = "staging" ]; then
+    export DEPLOY_ENV="staging"
+    export HOST_PORT="5000"
+    export SECRET_KEY="staging-secret-key"
+elif [ "$ENVIRONMENT" = "production" ]; then
+    export DEPLOY_ENV="production"
+    export HOST_PORT="5001"
+    export SECRET_KEY="production-secret-key"
+else
+    echo "Usage: $0 staging|production"
     exit 1
-    ;;
-esac
+fi
 
-echo "Deploying Flask application to: $ENVIRONMENT"
-echo "Deployment directory: $DEPLOY_DIR"
-echo "Application port: $APP_PORT"
+PROJECT_NAME="flask-${DEPLOY_ENV}"
 
-cd "$DEPLOY_DIR"
-
-cat > docker-compose.override.yml <<EOF
-services:
-  flask-app:
-    container_name: flask-${ENVIRONMENT}-app
-    ports:
-      - "${APP_PORT}:5000"
-
-  mongodb:
-    container_name: flask-${ENVIRONMENT}-mongodb
-
-volumes:
-  mongodb_data:
-    name: flask_${ENVIRONMENT}_mongodb_data
-EOF
+echo "Deploying ${DEPLOY_ENV}"
+echo "Compose project: ${PROJECT_NAME}"
+echo "Host port: ${HOST_PORT}"
 
 docker compose \
-  -p "$PROJECT_NAME" \
-  -f docker-compose.yml \
-  -f docker-compose.override.yml \
-  down --remove-orphans || true
+  -p "${PROJECT_NAME}" \
+  down \
+  --remove-orphans || true
 
 docker compose \
-  -p "$PROJECT_NAME" \
-  -f docker-compose.yml \
-  -f docker-compose.override.yml \
-  build --no-cache
+  -p "${PROJECT_NAME}" \
+  up \
+  -d \
+  --build
 
 docker compose \
-  -p "$PROJECT_NAME" \
-  -f docker-compose.yml \
-  -f docker-compose.override.yml \
-  up -d
-
-echo "Waiting for application startup..."
-sleep 15
-
-docker compose \
-  -p "$PROJECT_NAME" \
-  -f docker-compose.yml \
-  -f docker-compose.override.yml \
+  -p "${PROJECT_NAME}" \
   ps
-
-curl --fail \
-  --retry 10 \
-  --retry-delay 5 \
-  "http://localhost:${APP_PORT}/"
-
-echo "Deployment to ${ENVIRONMENT} completed successfully."
